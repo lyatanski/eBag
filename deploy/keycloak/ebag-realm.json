@@ -1,0 +1,126 @@
+{
+  "realm": "ebag",
+  "displayName": "eBag (local development only)",
+  "enabled": true,
+  "accessTokenLifespan": 300,
+  "attributes": {
+    "frontendUrl": "http://keycloak:8080"
+  },
+  "roles": {
+    "realm": [
+      {
+        "name": "catalog-writer",
+        "description": "May create, change and delete catalog data"
+      }
+    ]
+  },
+  "clients": [
+    {
+      "clientId": "ebag-importer",
+      "name": "ebag-importer",
+      "description": "Example backend client with write access",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "local-dev-importer-secret",
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "attributes": {
+        "access.token.lifespan": "300"
+      },
+      "protocolMappers": [
+        {
+          "name": "audience: ebag-catalog",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "ebag-catalog",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        },
+        {
+          "name": "realm roles as top-level roles claim",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-realm-role-mapper",
+          "config": {
+            "claim.name": "roles",
+            "multivalued": "true",
+            "jsonType.label": "String",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "userinfo.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "ebag-reader",
+      "name": "ebag-reader",
+      "description": "Example backend client without write access",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "local-dev-reader-secret",
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "attributes": {
+        "access.token.lifespan": "300"
+      },
+      "protocolMappers": [
+        {
+          "name": "audience: ebag-catalog",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "ebag-catalog",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        },
+        {
+          "name": "realm roles as top-level roles claim",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-realm-role-mapper",
+          "config": {
+            "claim.name": "roles",
+            "multivalued": "true",
+            "jsonType.label": "String",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "userinfo.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "username": "service-account-ebag-importer",
+      "enabled": true,
+      "serviceAccountClientId": "ebag-importer",
+      "realmRoles": [
+        "default-roles-ebag",
+        "catalog-writer"
+      ]
+    },
+    {
+      "username": "service-account-ebag-reader",
+      "enabled": true,
+      "serviceAccountClientId": "ebag-reader",
+      "realmRoles": [
+        "default-roles-ebag"
+      ]
+    }
+  ]
+}

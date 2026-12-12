@@ -1,0 +1,253 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # Superseded PR runs are cancelled; runs on main and tags always finish.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  PYTHON_VERSION: "3.15"
+  # Keep in step with compose.yml.
+  KEYCLOAK_IMAGE: quay.io/keycloak/keycloak:26.8.2
+  K6_IMAGE: grafana/k6:2.4.0
+  PROMETHEUS_IMAGE: prom/prometheus:v3.17.0
+
+jobs:
+  test:
+    name: Tests (${{ matrix.database }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        database: [sqlite, postgres]
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: ebag_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s --health-timeout 3s --health-retries 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - name: Install dependencies
+        run: |
+          pip install -r requirements-dev.txt
+          pip install --no-deps -e .
+      - name: Run tests
+        env:
+          TEST_DATABASE_URL: >-
+            ${{ matrix.database == 'postgres'
+                && 'postgresql+psycopg://postgres:postgres@localhost:5432/ebag_test' || '' }}
+        run: pytest
+
+  migrations:
+    name: Migrations
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: ebag
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s --health-timeout 3s --health-retries 15
+    env:
+      DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5432/ebag
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt
+          pip install --no-deps -e .
+      - name: Upgrade to head
+        run: alembic upgrade head
+      - name: Check models and migrations are in sync
+        run: alembic check
+      - name: Downgrade and upgrade again
+        run: |
+          alembic downgrade base
+          alembic upgrade head
+
+  monitoring:
+    name: Alert rules, dashboards and demo traffic
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Check and test Prometheus rules
+        run: |
+          promtool() {
+            docker run --rm -v "$PWD/deploy/prometheus:/rules:ro" -w /rules \
+              --entrypoint promtool "$PROMETHEUS_IMAGE" "$@"
+          }
+          promtool check rules alerts.yml
+          promtool test rules alerts.test.yml
+      - name: Build the Grafana dashboards
+        run: |
+          docker build -t grafonnet deploy/observability/dashboards
+          mkdir -m 777 dashboards
+          docker run --rm -v "$PWD/deploy/observability/dashboards:/src:ro" \
+            -v "$PWD/dashboards:/out" grafonnet
+          python3 -m json.tool dashboards/ebag-catalog.json > /dev/null
+      - name: Check the demo traffic script
+        run: |
+          docker run --rm -v "$PWD/deploy/observability/traffic:/scripts:ro" "$K6_IMAGE" \
+            inspect /scripts/demo.js > /dev/null
+
+  image:
+    name: Container image
+    needs: [test, migrations]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: ebag
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s --health-timeout 3s --health-retries 15
+    env:
+      LOCAL_TAG: ebag:ci
+      DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5432/ebag
+      # The dev realm's fixed issuer; the api container resolves "keycloak" to the runner.
+      OIDC_ISSUER: http://keycloak:8080/realms/ebag
+      OIDC_AUDIENCE: ebag-catalog
+      KEYCLOAK_URL: http://localhost:8080
+      PUSH: ${{ github.event_name != 'pull_request' }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      # Started first so it boots while the image builds.
+      - name: Start Keycloak with the development realm
+        run: |
+          docker run -d --name keycloak --network host \
+            -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=admin \
+            -e KC_HEALTH_ENABLED=true \
+            -v "$PWD/deploy/keycloak/ebag-realm.json:/opt/keycloak/data/import/ebag-realm.json:ro" \
+            "$KEYCLOAK_IMAGE" start-dev --import-realm
+
+      - uses: docker/setup-buildx-action@v4.4.1
+
+      - name: Image metadata
+        id: meta
+        uses: docker/metadata-action@v6.2.0
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=sha,format=long
+            type=ref,event=branch
+            type=ref,event=pr
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - name: Build image for smoke test
+        uses: docker/build-push-action@v7.4.0
+        with:
+          context: .
+          load: true
+          tags: ${{ env.LOCAL_TAG }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Smoke test image
+        run: |
+          api=http://localhost:8000/api/v1
+          expect() {
+            local want="$1"; shift
+            local got
+            got="$(curl -s -o /dev/null -w '%{http_code}' "$@")"
+            if [ "$got" != "$want" ]; then echo "expected HTTP $want, got $got"; return 1; fi
+          }
+          token() {
+            curl -fsS -d grant_type=client_credentials -d "client_id=$1" -d "client_secret=$2" \
+              "$KEYCLOAK_URL/realms/ebag/protocol/openid-connect/token" \
+              | python3 -c 'import json, sys; print(json.load(sys.stdin)["access_token"])'
+          }
+
+          docker run --rm --network host -e DATABASE_URL "$LOCAL_TAG" alembic upgrade head
+          docker run -d --name api --network host --add-host keycloak:127.0.0.1 \
+            -e DATABASE_URL -e OIDC_ISSUER -e OIDC_AUDIENCE "$LOCAL_TAG"
+          for _ in $(seq 1 90); do
+            curl -fs -o /dev/null http://localhost:9000/health/ready \
+              && curl -fs -o /dev/null http://localhost:8000/readyz && break
+            sleep 2
+          done
+          curl -fsS http://localhost:8000/livez
+          curl -fsS http://localhost:8000/readyz
+
+          writer="$(token ebag-importer local-dev-importer-secret)"
+          reader="$(token ebag-reader local-dev-reader-secret)"
+          json=(-H 'Content-Type: application/json' -d '{"name":"Smoke"}')
+          expect 401 "${json[@]}" "$api/categories"
+          expect 403 "${json[@]}" -H "Authorization: Bearer $reader" "$api/categories"
+          expect 201 "${json[@]}" -H "Authorization: Bearer $writer" "$api/categories"
+          expect 200 "$api/products/search?q=smoke"
+
+          # Every response carries its trace ID as the request ID; metrics are on their own port.
+          curl -fsS -D - -o /dev/null "$api/categories" | grep -Eiq '^x-request-id: [0-9a-f]{32}'
+          curl -fsS http://localhost:9100/metrics \
+            | grep -q '^http_server_request_duration_seconds_count{method="POST",route="/api/v1/categories",status_code="201"} 1.0$'
+          # Logs are JSON lines.
+          docker logs api 2>&1 | grep '"logger": "app.access"' | tail -1 | python3 -m json.tool
+
+      - name: Container logs
+        if: failure()
+        run: |
+          docker logs api || true
+          docker logs keycloak 2>&1 | tail -100 || true
+
+      - name: Log in to GitHub Container Registry
+        if: env.PUSH == 'true'
+        uses: docker/login-action@v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Rebuilds from the cache populated above, so this publishes the image that was tested.
+      - name: Push image
+        if: env.PUSH == 'true'
+        uses: docker/build-push-action@v7.4.0
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          annotations: ${{ steps.meta.outputs.annotations }}
+          cache-from: type=gha
+          provenance: mode=max
+          sbom: true
