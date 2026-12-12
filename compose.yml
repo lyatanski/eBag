@@ -1,0 +1,181 @@
+# Local development stack. Every credential in this file is for local use only.
+#
+#   docker compose up --build                                  # API and its dependencies
+#   COMPOSE_PROFILES=monitor docker compose up --build         # plus Prometheus, Grafana,
+#                                                              # Tempo, Loki and Alloy
+services:
+  db:
+    image: postgres:18-alpine
+    # pg_stat_statements: per-query timings, to find slow queries (SELECT ... FROM pg_stat_statements).
+    command: ["postgres", "-c", "shared_preload_libraries=pg_stat_statements"]
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: ebag
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - ./deploy/postgres/initdb:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d ebag"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  # Identity provider standing in for your production one. The realm defines the
+  # catalog-writer role and two example clients (see deploy/keycloak/ebag-realm.json).
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.2
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: admin
+      KC_HEALTH_ENABLED: "true"
+      # No KC_HOSTNAME: the admin console follows whatever host you browse to (localhost,
+      # a VM's IP, a DNS name). The ebag realm pins its token issuer to http://keycloak:8080
+      # (frontendUrl in the realm file), so tokens validate however they were fetched.
+    volumes:
+      - ./deploy/keycloak/ebag-realm.json:/opt/keycloak/data/import/ebag-realm.json:ro
+    ports:
+      - "${KEYCLOAK_PORT:-8080}:8080"
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/9000 &&
+          printf 'GET /health/ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3 &&
+          grep -q '200 OK' <&3
+      interval: 3s
+      timeout: 3s
+      retries: 40
+
+  # One-shot: apply migrations before the API starts (never from inside API replicas).
+  migrate:
+    build: .
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://postgres:postgres@db:5432/ebag
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    build: .
+    environment:
+      DATABASE_URL: postgresql+psycopg://postgres:postgres@db:5432/ebag
+      DOCS_ENABLED: "true"
+      # Matches the realm's fixed issuer, which is also its address inside this network.
+      OIDC_ISSUER: http://keycloak:8080/realms/ebag
+      OIDC_AUDIENCE: ebag-catalog
+      # Traces go to Tempo when COMPOSE_PROFILES is set (to "monitor"); tracing is off
+      # otherwise. Selecting the profile with --profile instead leaves tracing off.
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${COMPOSE_PROFILES:+http://tempo:4318}
+    ports:
+      - "${API_PORT:-8000}:8000"
+      - "${METRICS_PORT:-9100}:9100"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      keycloak:
+        condition: service_healthy
+
+  # --- Observability (profile "monitor"; local demo only) ---------------------------------
+
+  prometheus:
+    image: prom/prometheus:v3.17.0
+    profiles: [monitor]
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      # Exemplars: trace IDs of sample requests, linked from the latency panels.
+      - --enable-feature=exemplar-storage,created-timestamp-zero-ingestion
+    volumes:
+      - ./deploy/observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./deploy/prometheus/alerts.yml:/etc/prometheus/rules/alerts.yml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "${PROMETHEUS_PORT:-9090}:9090"
+
+  tempo:
+    image: grafana/tempo:3.1.2
+    profiles: [monitor]
+    command: ["-config.file=/etc/tempo.yml"]
+    volumes:
+      - ./deploy/observability/tempo.yml:/etc/tempo.yml:ro
+      - tempo-data:/var/tempo
+
+  loki:
+    image: grafana/loki:3.7.11
+    profiles: [monitor]
+    command: ["-config.file=/etc/loki/loki.yml"]
+    volumes:
+      - ./deploy/observability/loki.yml:/etc/loki/loki.yml:ro
+      - loki-data:/loki
+
+  # Collects this project's container logs from the Docker daemon (read-only socket).
+  alloy:
+    image: grafana/alloy:v1.22.1
+    profiles: [monitor]
+    command: ["run", "/etc/alloy/config.alloy", "--storage.path=/var/lib/alloy/data"]
+    environment:
+      COMPOSE_PROJECT: ${COMPOSE_PROJECT_NAME}
+    volumes:
+      - ./deploy/observability/config.alloy:/etc/alloy/config.alloy:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    depends_on:
+      - loki
+
+  # One-shot: builds the Grafana dashboards from Jsonnet (grafonnet). After editing them,
+  # rebuild with `docker compose run --rm dashboards`; Grafana reloads within 10s.
+  dashboards:
+    build: ./deploy/observability/dashboards
+    profiles: [monitor]
+    volumes:
+      - ./deploy/observability/dashboards:/src:ro
+      - grafana-dashboards:/out
+
+  # Steady demo traffic (k6): searches, reads, writes and some 401/403/404/422 responses.
+  # Seeds a small demo catalog first. Pause it with `docker compose stop traffic`.
+  traffic:
+    image: grafana/k6:2.4.0
+    profiles: [monitor]
+    command: ["run", "--quiet", "--no-color", "/scripts/demo.js"]
+    environment:
+      API_URL: http://api:8000
+      KEYCLOAK_URL: http://keycloak:8080
+      RATE: ${TRAFFIC_RATE:-10}
+    volumes:
+      - ./deploy/observability/traffic:/scripts:ro
+    depends_on:
+      api:
+        condition: service_healthy
+
+  # Anonymous admin access, no login: local use only.
+  grafana:
+    image: grafana/grafana:13.4.0
+    profiles: [monitor]
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/ebag-catalog.json
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+    volumes:
+      - ./deploy/observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - grafana-dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "${GRAFANA_PORT:-3000}:3000"
+    depends_on:
+      dashboards:
+        condition: service_completed_successfully
+      prometheus:
+        condition: service_started
+      tempo:
+        condition: service_started
+      loki:
+        condition: service_started
+
+volumes:
+  pgdata:
+  prometheus-data:
+  tempo-data:
+  loki-data:
+  grafana-dashboards:

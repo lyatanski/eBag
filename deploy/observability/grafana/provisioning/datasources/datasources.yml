@@ -1,0 +1,44 @@
+# Local demo only. The UIDs are referenced by the dashboards.
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    uid: prometheus
+    type: prometheus
+    url: http://prometheus:9090
+    isDefault: true
+    jsonData:
+      timeInterval: 5s
+      # Exemplars on latency panels open the request's trace.
+      exemplarTraceIdDestinations:
+        - name: trace_id
+          datasourceUid: tempo
+
+  - name: Tempo
+    uid: tempo
+    type: tempo
+    url: http://tempo:3200
+    jsonData:
+      # From a span to the log lines written while handling that request.
+      tracesToLogsV2:
+        datasourceUid: loki
+        customQuery: true
+        query: '{service="api"} | trace_id="$${__trace.traceId}"'
+        spanStartTimeShift: "-1m"
+        spanEndTimeShift: "1m"
+      nodeGraph:
+        enabled: true
+
+  - name: Loki
+    uid: loki
+    type: loki
+    url: http://loki:3100
+    jsonData:
+      # From a log line to its trace.
+      derivedFields:
+        - name: trace_id
+          matcherType: label
+          matcherRegex: trace_id
+          datasourceUid: tempo
+          url: "$${__value.raw}"
+          urlDisplayLabel: View trace

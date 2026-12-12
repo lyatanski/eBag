@@ -1,0 +1,159 @@
+# Prometheus recording and alerting rules for the catalog service.
+#
+# Assumes Prometheus scrapes the metrics port (9100, path /metrics) of every replica with
+# job="ebag-catalog"; change the job matchers if your scrape config names it differently.
+# Only API routes (/api/...) count towards the objectives; probes and unknown paths do not.
+#
+# Objectives, over 30 days:
+#   - Availability: 99.9% of API requests do not fail with a 5xx (error budget 0.1%).
+#   - Latency: 95% of API reads (GET) complete within 300ms, i.e. p95 < 300ms.
+#
+# Availability uses multi-window, multi-burn-rate alerts: each fires only while both the long
+# and the short window burn the budget too fast, so it stops soon after the problem does.
+# Severity "page" wants someone now; "ticket" can wait for working hours.
+#
+# Check and test with promtool:
+#   promtool check rules alerts.yml && promtool test rules alerts.test.yml
+
+groups:
+  - name: ebag-catalog-sli
+    rules:
+      # Share of API requests that failed with a 5xx, per window.
+      - record: ebag_catalog:api_error_ratio:rate5m
+        expr: |
+          sum(rate(http_server_request_duration_seconds_count{job="ebag-catalog",route=~"/api/.*",status_code=~"5.."}[5m]))
+          /
+          sum(rate(http_server_request_duration_seconds_count{job="ebag-catalog",route=~"/api/.*"}[5m]))
+      - record: ebag_catalog:api_error_ratio:rate30m
+        expr: |
+          sum(rate(http_server_request_duration_seconds_count{job="ebag-catalog",route=~"/api/.*",status_code=~"5.."}[30m]))
+          /
+          sum(rate(http_server_request_duration_seconds_count{job="ebag-catalog",route=~"/api/.*"}[30m]))
+      - record: ebag_catalog:api_error_ratio:rate1h
+        expr: |
+          sum(rate(http_server_request_duration_seconds_count{job="ebag-catalog",route=~"/api/.*",status_code=~"5.."}[1h]))
+          /
+          sum(rate(http_server_request_duration_seconds_count{job="ebag-catalog",route=~"/api/.*"}[1h]))
+      - record: ebag_catalog:api_error_ratio:rate2h
+        expr: |
+          sum(rate(http_server_request_duration_seconds_count{job="ebag-catalog",route=~"/api/.*",status_code=~"5.."}[2h]))
+          /
+          sum(rate(http_server_request_duration_seconds_count{job="ebag-catalog",route=~"/api/.*"}[2h]))
+      - record: ebag_catalog:api_error_ratio:rate6h
+        expr: |
+          sum(rate(http_server_request_duration_seconds_count{job="ebag-catalog",route=~"/api/.*",status_code=~"5.."}[6h]))
+          /
+          sum(rate(http_server_request_duration_seconds_count{job="ebag-catalog",route=~"/api/.*"}[6h]))
+      - record: ebag_catalog:api_error_ratio:rate1d
+        expr: |
+          sum(rate(http_server_request_duration_seconds_count{job="ebag-catalog",route=~"/api/.*",status_code=~"5.."}[1d]))
+          /
+          sum(rate(http_server_request_duration_seconds_count{job="ebag-catalog",route=~"/api/.*"}[1d]))
+      - record: ebag_catalog:api_error_ratio:rate3d
+        expr: |
+          sum(rate(http_server_request_duration_seconds_count{job="ebag-catalog",route=~"/api/.*",status_code=~"5.."}[3d]))
+          /
+          sum(rate(http_server_request_duration_seconds_count{job="ebag-catalog",route=~"/api/.*"}[3d]))
+
+      # Share of API reads slower than 300ms (a histogram bucket boundary, so exact).
+      - record: ebag_catalog:api_read_slow_ratio:rate5m
+        expr: |
+          1 - (
+            sum(rate(http_server_request_duration_seconds_bucket{job="ebag-catalog",route=~"/api/.*",method="GET",le="0.3"}[5m]))
+            /
+            sum(rate(http_server_request_duration_seconds_count{job="ebag-catalog",route=~"/api/.*",method="GET"}[5m]))
+          )
+
+  - name: ebag-catalog-alerts
+    rules:
+      - alert: EbagCatalogErrorBudgetBurnFast
+        expr: |
+          ebag_catalog:api_error_ratio:rate1h > (14.4 * 0.001)
+          and
+          ebag_catalog:api_error_ratio:rate5m > (14.4 * 0.001)
+        labels:
+          severity: page
+          window: 1h
+        annotations:
+          summary: Catalog API errors are using up the availability budget
+          description: >-
+            {{ $value | humanizePercentage }} of API requests failed with a 5xx over the last
+            1h; at this rate the service uses 2% of the 30-day error budget in the last hour.
+      - alert: EbagCatalogErrorBudgetBurnFast
+        expr: |
+          ebag_catalog:api_error_ratio:rate6h > (6 * 0.001)
+          and
+          ebag_catalog:api_error_ratio:rate30m > (6 * 0.001)
+        labels:
+          severity: page
+          window: 6h
+        annotations:
+          summary: Catalog API errors are using up the availability budget
+          description: >-
+            {{ $value | humanizePercentage }} of API requests failed with a 5xx over the last
+            6h; at this rate the service uses 5% of the 30-day error budget in the last 6 hours.
+      - alert: EbagCatalogErrorBudgetBurnSlow
+        expr: |
+          ebag_catalog:api_error_ratio:rate1d > (3 * 0.001)
+          and
+          ebag_catalog:api_error_ratio:rate2h > (3 * 0.001)
+        labels:
+          severity: ticket
+          window: 1d
+        annotations:
+          summary: Catalog API errors are using up the availability budget
+          description: >-
+            {{ $value | humanizePercentage }} of API requests failed with a 5xx over the last
+            1d; at this rate the service uses 10% of the 30-day error budget in the last day.
+      - alert: EbagCatalogErrorBudgetBurnSlow
+        expr: |
+          ebag_catalog:api_error_ratio:rate3d > (1 * 0.001)
+          and
+          ebag_catalog:api_error_ratio:rate6h > (1 * 0.001)
+        labels:
+          severity: ticket
+          window: 3d
+        annotations:
+          summary: Catalog API errors are using up the availability budget
+          description: >-
+            {{ $value | humanizePercentage }} of API requests failed with a 5xx over the last
+            3d; at this rate the service uses 10% of the 30-day error budget in the last 3 days.
+
+      - alert: EbagCatalogReadLatencyHigh
+        # More than 5% of reads slower than 300ms is the same as p95 above 300ms.
+        expr: ebag_catalog:api_read_slow_ratio:rate5m > 0.05
+        for: 10m
+        labels:
+          severity: page
+        annotations:
+          summary: Catalog API reads are slow (p95 above 300ms)
+          description: >-
+            {{ $value | humanizePercentage }} of API reads took longer than 300ms over the
+            last 5 minutes (objective: at most 5%).
+
+      - alert: EbagCatalogDown
+        expr: sum(up{job="ebag-catalog"}) == 0 or absent(up{job="ebag-catalog"})
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: No catalog service replica can be scraped
+          description: >-
+            Prometheus has not reached any replica's metrics endpoint for 5 minutes: the
+            service is down, or its metrics port is unreachable.
+
+      - alert: EbagCatalogDatabasePoolSaturated
+        expr: |
+          sum by (instance) (db_pool_connections{job="ebag-catalog",state="in_use"})
+          /
+          sum by (instance) (db_pool_max_connections{job="ebag-catalog"})
+          > 0.9
+        for: 10m
+        labels:
+          severity: ticket
+        annotations:
+          summary: Database connection pool nearly exhausted on {{ $labels.instance }}
+          description: >-
+            {{ $value | humanizePercentage }} of the pool's connections have been in use
+            for 10 minutes. Requests will start waiting for a connection; add replicas or
+            raise DB_POOL_SIZE / DB_MAX_OVERFLOW (within the database's connection limit).

@@ -1,0 +1,121 @@
+# Unit tests for alerts.yml: promtool test rules alerts.test.yml
+rule_files:
+  - alerts.yml
+
+evaluation_interval: 1m
+
+tests:
+  # 10% of API requests fail: every burn-rate window is far over budget.
+  - interval: 1m
+    input_series:
+      - series: 'http_server_request_duration_seconds_count{job="ebag-catalog",instance="a",method="GET",route="/api/v1/products/search",status_code="200"}'
+        values: "0+540x30"
+      - series: 'http_server_request_duration_seconds_count{job="ebag-catalog",instance="a",method="GET",route="/api/v1/products/search",status_code="500"}'
+        values: "0+60x30"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: EbagCatalogErrorBudgetBurnFast
+        exp_alerts:
+          - exp_labels: { severity: page, window: 1h }
+            exp_annotations:
+              summary: Catalog API errors are using up the availability budget
+              description: >-
+                10% of API requests failed with a 5xx over the last 1h; at this rate the
+                service uses 2% of the 30-day error budget in the last hour.
+          - exp_labels: { severity: page, window: 6h }
+            exp_annotations:
+              summary: Catalog API errors are using up the availability budget
+              description: >-
+                10% of API requests failed with a 5xx over the last 6h; at this rate the
+                service uses 5% of the 30-day error budget in the last 6 hours.
+
+  # Failing probes and 4xx responses do not count against availability.
+  - interval: 1m
+    input_series:
+      - series: 'http_server_request_duration_seconds_count{job="ebag-catalog",instance="a",method="GET",route="/api/v1/products/{product_id}",status_code="200"}'
+        values: "0+500x30"
+      - series: 'http_server_request_duration_seconds_count{job="ebag-catalog",instance="a",method="GET",route="/api/v1/products/{product_id}",status_code="404"}'
+        values: "0+500x30"
+      - series: 'http_server_request_duration_seconds_count{job="ebag-catalog",instance="a",method="GET",route="/readyz",status_code="503"}'
+        values: "0+500x30"
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: EbagCatalogErrorBudgetBurnFast
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: EbagCatalogErrorBudgetBurnSlow
+        exp_alerts: []
+
+  # 20% of reads are slower than 300ms: fires after 10 minutes, not before.
+  - interval: 1m
+    input_series:
+      - series: 'http_server_request_duration_seconds_bucket{job="ebag-catalog",instance="a",method="GET",route="/api/v1/categories",status_code="200",le="0.3"}'
+        values: "0+80x30"
+      - series: 'http_server_request_duration_seconds_count{job="ebag-catalog",instance="a",method="GET",route="/api/v1/categories",status_code="200"}'
+        values: "0+100x30"
+      # Slow writes do not count towards the read objective.
+      - series: 'http_server_request_duration_seconds_bucket{job="ebag-catalog",instance="a",method="POST",route="/api/v1/categories",status_code="201",le="0.3"}'
+        values: "0+0x30"
+      - series: 'http_server_request_duration_seconds_count{job="ebag-catalog",instance="a",method="POST",route="/api/v1/categories",status_code="201"}'
+        values: "0+100x30"
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: EbagCatalogReadLatencyHigh
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: EbagCatalogReadLatencyHigh
+        exp_alerts:
+          - exp_labels: { severity: page }
+            exp_annotations:
+              summary: Catalog API reads are slow (p95 above 300ms)
+              description: >-
+                20% of API reads took longer than 300ms over the last 5 minutes
+                (objective: at most 5%).
+
+  - interval: 1m
+    input_series:
+      - series: 'db_pool_connections{job="ebag-catalog",instance="a",state="in_use"}'
+        values: "15x20"
+      - series: 'db_pool_connections{job="ebag-catalog",instance="a",state="idle"}'
+        values: "0x20"
+      - series: 'db_pool_max_connections{job="ebag-catalog",instance="a"}'
+        values: "15x20"
+      - series: 'db_pool_connections{job="ebag-catalog",instance="b",state="in_use"}'
+        values: "2x20"
+      - series: 'db_pool_max_connections{job="ebag-catalog",instance="b"}'
+        values: "15x20"
+      - series: 'up{job="ebag-catalog",instance="a"}'
+        values: "1x20"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: EbagCatalogDatabasePoolSaturated
+        exp_alerts:
+          - exp_labels: { severity: ticket, instance: a }
+            exp_annotations:
+              summary: Database connection pool nearly exhausted on a
+              description: >-
+                100% of the pool's connections have been in use for 10 minutes. Requests
+                will start waiting for a connection; add replicas or raise DB_POOL_SIZE /
+                DB_MAX_OVERFLOW (within the database's connection limit).
+      - eval_time: 15m
+        alertname: EbagCatalogDown
+        exp_alerts: []
+
+  # No replica reachable at all.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="ebag-catalog",instance="a"}'
+        values: "0x20"
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: EbagCatalogDown
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: EbagCatalogDown
+        exp_alerts:
+          - exp_labels: { severity: page }
+            exp_annotations:
+              summary: No catalog service replica can be scraped
+              description: >-
+                Prometheus has not reached any replica's metrics endpoint for 5 minutes: the
+                service is down, or its metrics port is unreachable.

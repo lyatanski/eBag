@@ -1,0 +1,64 @@
+// Ships the logs of this compose project's containers to Loki. Local demo only.
+
+discovery.docker "containers" {
+  host = "unix:///var/run/docker.sock"
+
+  filter {
+    name   = "label"
+    values = ["com.docker.compose.project=" + sys.env("COMPOSE_PROJECT")]
+  }
+}
+
+discovery.relabel "containers" {
+  targets = []
+
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    target_label  = "service"
+  }
+}
+
+loki.source.docker "containers" {
+  host          = "unix:///var/run/docker.sock"
+  targets       = discovery.docker.containers.targets
+  relabel_rules = discovery.relabel.containers.rules
+  forward_to    = [loki.process.api.receiver]
+}
+
+// The API logs one JSON object per line. Level and logger become labels (few values each);
+// trace_id becomes structured metadata, so Grafana can link a line to its trace.
+loki.process "api" {
+  stage.match {
+    selector = "{service=\"api\"}"
+
+    stage.json {
+      expressions = {
+        timestamp = "",
+        level     = "",
+        logger    = "",
+        trace_id  = "",
+      }
+    }
+
+    stage.timestamp {
+      source = "timestamp"
+      format = "RFC3339Nano"
+    }
+
+    stage.labels {
+      values = { level = "", logger = "" }
+    }
+
+    stage.structured_metadata {
+      values = { trace_id = "" }
+    }
+  }
+
+  forward_to = [loki.write.local.receiver]
+}
+
+loki.write "local" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}

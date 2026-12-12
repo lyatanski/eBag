@@ -1,0 +1,12 @@
+# Dashboards built from Jsonnet by the "dashboards" compose service (deploy/observability/dashboards).
+apiVersion: 1
+
+providers:
+  - name: ebag
+    folder: eBag
+    type: file
+    # Picks up rebuilt dashboards without a restart.
+    updateIntervalSeconds: 10
+    allowUiUpdates: false
+    options:
+      path: /var/lib/grafana/dashboards
