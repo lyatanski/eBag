@@ -9,7 +9,7 @@ WORKDIR /jsonnet
 COPY jsonnetfile.json jsonnetfile.lock.json ./
 RUN jb install
 
-FROM alpine:3.25.0
+FROM alpine:3.25.1
 COPY --from=tools /go/bin/jsonnet /go/bin/jb /usr/local/bin/
 COPY --from=tools /jsonnet/vendor /jsonnet/vendor
 RUN adduser -D -u 10001 grafonnet && mkdir /out && chown grafonnet /out
