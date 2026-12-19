@@ -43,7 +43,7 @@ cryptography==51.0.1
     # via
     #   -c requirements.txt
     #   pyjwt
-fastapi==0.168.0
+fastapi==0.168.1
     # via
     #   -c requirements.txt
     #   ebag-catalog (pyproject.toml)
@@ -143,7 +143,7 @@ packaging==26.4
     #   pytest
 pluggy==1.7.0
     # via pytest
-prometheus-client==0.26.0
+prometheus-client==0.27.0
     # via
     #   -c requirements.txt
     #   ebag-catalog (pyproject.toml)
@@ -191,7 +191,7 @@ python-dotenv==1.2.4
     #   -c requirements.txt
     #   pydantic-settings
     #   uvicorn
-pyyaml==6.0.4
+pyyaml==6.0.5
     # via
     #   -c requirements.txt
     #   uvicorn
@@ -233,11 +233,11 @@ typing-inspection==0.4.5
     #   fastapi
     #   pydantic
     #   pydantic-settings
-urllib3==2.8.0
+urllib3==2.8.1
     # via
     #   -c requirements.txt
     #   requests
-uvicorn==0.56.0
+uvicorn==0.58.0
     # via
     #   -c requirements.txt
     #   ebag-catalog (pyproject.toml)
