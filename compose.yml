@@ -110,7 +110,7 @@ services:
 
   # Collects this project's container logs from the Docker daemon (read-only socket).
   alloy:
-    image: grafana/alloy:v1.22.1
+    image: grafana/alloy:v1.23.0
     profiles: [monitor]
     command: ["run", "/etc/alloy/config.alloy", "--storage.path=/var/lib/alloy/data"]
     environment:
