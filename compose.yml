@@ -24,7 +24,7 @@ services:
   # Identity provider standing in for your production one. The realm defines the
   # catalog-writer role and two example clients (see deploy/keycloak/ebag-realm.json).
   keycloak:
-    image: quay.io/keycloak/keycloak:26.8.2
+    image: quay.io/keycloak/keycloak:26.8.3
     command: ["start-dev", "--import-realm"]
     environment:
       KC_BOOTSTRAP_ADMIN_USERNAME: admin
