@@ -43,7 +43,7 @@ cryptography==51.0.1
     # via
     #   -c requirements.txt
     #   pyjwt
-fastapi==0.168.0
+fastapi==0.168.4
     # via
     #   -c requirements.txt
     #   ebag-catalog (pyproject.toml)
@@ -60,13 +60,13 @@ h11==0.16.0
     #   -c requirements.txt
     #   httpcore2
     #   uvicorn
-httpcore2==2.18.1
+httpcore2==2.18.2
     # via httpx2
 httptools==0.9.0
     # via
     #   -c requirements.txt
     #   uvicorn
-httpx2==2.18.1
+httpx2==2.18.2
     # via ebag-catalog (pyproject.toml)
 idna==3.22
     # via
@@ -84,7 +84,7 @@ markupsafe==3.0.4
     # via
     #   -c requirements.txt
     #   mako
-opentelemetry-api==1.46.1
+opentelemetry-api==1.46.2
     # via
     #   -c requirements.txt
     #   fastapi
@@ -94,42 +94,42 @@ opentelemetry-api==1.46.1
     #   opentelemetry-instrumentation-sqlalchemy
     #   opentelemetry-sdk
     #   opentelemetry-semantic-conventions
-opentelemetry-exporter-http-transport==0.67b1
+opentelemetry-exporter-http-transport==0.67b2
     # via
     #   -c requirements.txt
     #   opentelemetry-exporter-otlp-proto-http
-opentelemetry-exporter-otlp-common==0.67b1
+opentelemetry-exporter-otlp-common==0.67b2
     # via
     #   -c requirements.txt
     #   opentelemetry-exporter-otlp-proto-http
-opentelemetry-exporter-otlp-proto-common==1.46.1
+opentelemetry-exporter-otlp-proto-common==1.46.2
     # via
     #   -c requirements.txt
     #   opentelemetry-exporter-otlp-proto-http
-opentelemetry-exporter-otlp-proto-http==1.46.1
+opentelemetry-exporter-otlp-proto-http==1.46.2
     # via
     #   -c requirements.txt
     #   ebag-catalog (pyproject.toml)
-opentelemetry-instrumentation==0.67b1
+opentelemetry-instrumentation==0.67b2
     # via
     #   -c requirements.txt
     #   opentelemetry-instrumentation-sqlalchemy
-opentelemetry-instrumentation-sqlalchemy==0.67b1
+opentelemetry-instrumentation-sqlalchemy==0.67b2
     # via
     #   -c requirements.txt
     #   ebag-catalog (pyproject.toml)
-opentelemetry-proto==1.46.1
+opentelemetry-proto==1.46.2
     # via
     #   -c requirements.txt
     #   opentelemetry-exporter-otlp-proto-common
     #   opentelemetry-exporter-otlp-proto-http
-opentelemetry-sdk==1.46.1
+opentelemetry-sdk==1.46.2
     # via
     #   -c requirements.txt
     #   ebag-catalog (pyproject.toml)
     #   opentelemetry-exporter-otlp-common
     #   opentelemetry-exporter-otlp-proto-http
-opentelemetry-semantic-conventions==0.67b1
+opentelemetry-semantic-conventions==0.67b2
     # via
     #   -c requirements.txt
     #   opentelemetry-instrumentation
@@ -143,20 +143,20 @@ packaging==26.4
     #   pytest
 pluggy==1.7.0
     # via pytest
-prometheus-client==0.26.0
+prometheus-client==0.27.0
     # via
     #   -c requirements.txt
     #   ebag-catalog (pyproject.toml)
-protobuf==7.37.0
+protobuf==7.37.1
     # via
     #   -c requirements.txt
     #   googleapis-common-protos
     #   opentelemetry-proto
-psycopg==3.3.10
+psycopg==3.3.11
     # via
     #   -c requirements.txt
     #   ebag-catalog (pyproject.toml)
-psycopg-binary==3.3.10
+psycopg-binary==3.3.11
     # via
     #   -c requirements.txt
     #   psycopg
@@ -178,7 +178,7 @@ pydantic-settings==2.16.4
     # via
     #   -c requirements.txt
     #   ebag-catalog (pyproject.toml)
-pygments==2.21.0
+pygments==2.21.1
     # via pytest
 pyjwt==2.15.1
     # via
@@ -191,7 +191,7 @@ python-dotenv==1.2.4
     #   -c requirements.txt
     #   pydantic-settings
     #   uvicorn
-pyyaml==6.0.4
+pyyaml==6.0.5
     # via
     #   -c requirements.txt
     #   uvicorn
@@ -205,7 +205,7 @@ sqlalchemy==2.1.10
     #   -c requirements.txt
     #   alembic
     #   ebag-catalog (pyproject.toml)
-starlette==1.10.0
+starlette==1.11.2
     # via
     #   -c requirements.txt
     #   fastapi
@@ -233,11 +233,11 @@ typing-inspection==0.4.5
     #   fastapi
     #   pydantic
     #   pydantic-settings
-urllib3==2.8.0
+urllib3==2.8.1
     # via
     #   -c requirements.txt
     #   requests
-uvicorn==0.56.0
+uvicorn==0.58.0
     # via
     #   -c requirements.txt
     #   ebag-catalog (pyproject.toml)
