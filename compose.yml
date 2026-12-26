@@ -165,7 +165,7 @@ services:
 
   # Anonymous admin access, no login: local use only.
   grafana:
-    image: grafana/grafana:13.4.0
+    image: grafana/grafana:13.4.1
     profiles: [monitor]
     environment:
       GF_AUTH_ANONYMOUS_ENABLED: "true"
